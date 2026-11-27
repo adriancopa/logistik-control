@@ -887,6 +887,10 @@ async function reportesView(m) {
   const tsv = ['Fecha\tVehículo\tChofer\tEstado\tPlanificadas\tEjecutadas\tCumplimiento %\tRetraso prom. (min)\tKm planificados\tKm reales', ...r.filas.map((f) => [f.fecha, f.vehiculo, f.chofer, f.estado, f.planificadas, f.ejecutadas, f.cumplimiento ?? '', f.retraso_prom ?? '', f.km_plan, f.km_real].join('\t'))].join('\n');
   m.innerHTML = pageHead('reportes', '<button class="btn" id="copiar">📋 Copiar para Excel</button><button class="btn" id="imp">🖨️ Imprimir</button>', `Del <b>${esc(desde)}</b> al <b>${esc(hasta)}</b>`)
     + `<div class="card flat row"><b>📊 Reporte del día (plan vs ejecutado)</b><input type="date" id="rdf" value="${state.repDia || today()}" style="width:auto"><button class="btn pri" id="rdb">Informe del día</button><button class="btn pri" id="rsb">📅 Informe semanal</button><button class="btn" id="rdd">Detallado del día</button><button class="btn" id="rsd">Detallado semanal</button><span class="mut sm">El diario se genera y se guarda solo cada día a las ${HORA_REPORTE}:00, y el semanal los domingos a las ${HORA_REPORTE}:00, mientras la app esté abierta (o al abrirla). Comparan lo planificado con lo ejecutado: tiempos, retrasos, pérdidas, cambios, vacíos, principales paradas y problemas. El botón semanal usa la fecha elegida para tomar su semana (lunes a domingo).</span></div>`
+    + `<div class="card flat" style="border-left:4px solid var(--pri,#2563eb)"><div class="row"><b>📆 Informe mensual / semanal para evaluación (planificado vs ejecutado)</b></div>
+      <div class="row" style="margin-top:8px"><label style="margin:0">Mes</label><input type="month" id="rmf" value="${state.repMes || today().slice(0, 7)}" style="width:auto"><button class="btn pri" id="rmb">📊 Informe del mes</button><button class="btn" id="rmd">Detallado del mes</button><button class="btn" id="rme">📥 Excel del mes (CSV)</button></div>
+      <div class="row" style="margin-top:8px"><span class="mut sm">Semana de la fecha elegida arriba:</span><button class="btn" id="rse">📥 Excel de la semana (CSV)</button></div>
+      <div class="hint">Las imágenes se pueden bajar en PNG o JPG. El Excel trae cada actividad con su hora planificada, hora real, diferencia, estado, km, incidencias y si el chofer no registró nada. Solo cuenta lo que el chofer marca en su app: sin registro aparece como «SIN_REGISTRO».</div></div>`
     + `<div class="chips">${PERIODOS.map(([k, tx]) => `<button data-p="${k}" class="${k === per ? 'on' : ''}">${tx}</button>`).join('')}</div>`
     + (per === 'custom' ? `<div class="card flat row"><label style="margin:0">Desde</label><input type="date" id="d1" value="${desde}" style="width:auto"><label style="margin:0">Hasta</label><input type="date" id="d2" value="${hasta}" style="width:auto"><button class="btn pri" id="aplicar">Ver</button></div>` : '')
     + (!t.itinerarios ? vacio('📊', 'No hay datos en este período', 'Los indicadores aparecen cuando hay itinerarios aprobados y jornadas ejecutadas. Pruebe con otro período.') : `
@@ -908,6 +912,12 @@ async function reportesView(m) {
   $('#rsb').onclick = () => { state.repDia = $('#rdf').value || today(); verReporteSemana(state.repDia); };
   $('#rdd').onclick = () => { state.repDia = $('#rdf').value || today(); verReporteDia(state.repDia, true); };
   $('#rsd').onclick = () => { state.repDia = $('#rdf').value || today(); verReporteSemana(state.repDia, true); };
+  const mesSel = () => { const v = $('#rmf').value || today().slice(0, 7); state.repMes = v; return v; };
+  const finMes = (mes) => { const [y, mm] = mes.split('-').map(Number); return `${mes}-${String(new Date(Date.UTC(y, mm, 0)).getUTCDate()).padStart(2, '0')}`; };
+  $('#rmb').onclick = () => verReporteSemana(mesSel());
+  $('#rmd').onclick = () => verReporteSemana(mesSel(), true);
+  $('#rme').onclick = () => { const mes = mesSel(); descargarDetalleCSV(`${mes}-01`, finMes(mes), `Plan-vs-Ejecutado-${mes}.csv`); };
+  $('#rse').onclick = () => { const l = lunesDe($('#rdf').value || today()), d = new Date(l + 'T00:00:00Z'); descargarDetalleCSV(l, new Date(d.getTime() + 6 * 864e5).toISOString().slice(0, 10), `Plan-vs-Ejecutado-semana-${l}.csv`); };
   $('#copiar').onclick = async () => { try { await navigator.clipboard.writeText(tsv); toast('📋 Copiado. Péguelo en Excel o Google Sheets.'); } catch { toast('No se pudo copiar en este dispositivo'); } };
 }
 
@@ -1027,14 +1037,33 @@ async function ejecucionView(m) {
   $('#ejb').querySelectorAll('[data-a]').forEach((tr) => (tr.onclick = () => { const a = d.actividades.find((x) => x.id === tr.dataset.a); if (a.destino_lat != null) mapEj.setView([a.destino_lat, a.destino_lon], 15); }));
 }
 async function combustibleView(m) {
-  const rows = await api('GET', '/combustible');
+  const [rows, niveles, cfg] = await Promise.all([api('GET', '/combustible'), api('GET', '/combustible/nivel').catch(() => []), api('GET', '/combustible/config').catch(() => ({ precio_diesel_bs: 20.57 }))]);
   const tot = rows.reduce((t, r) => ({ l: t.l + r.litros, bs: t.bs + r.total_bs }), { l: 0, bs: 0 });
-  const puedeReg = puedeEditarPlan();
-  m.innerHTML = pageHead('combustible', puedeReg ? '<button class="btn pri lg" id="nuevo">＋ Registrar carga</button>' : '') + `<div class="grid2" style="margin-bottom:14px"><div class="stat purple"><div class="n">${tot.l.toFixed(1)}</div><div class="l">Litros cargados</div></div><div class="stat"><div class="n">${bs(tot.bs)}</div><div class="l">Costo total</div></div><div class="stat teal"><div class="n">${rows.length}</div><div class="l">Cargas registradas</div></div></div>
+  const puedeReg = puedeEditarPlan(), esAdmin = state.user.rol === 'ADMIN';
+  const COL = { OK: 'var(--ok)', BAJO: 'var(--warn)', CRITICO: 'var(--bad)' };
+  const tanque = (n) => n.nivel_l == null
+    ? `<div class="card"><div class="row"><b>⛽ ${esc(n.codigo)}</b><span class="sp"></span>${puedeReg ? `<button class="btn sm" data-aj="${n.vehiculo_id}">Indicar nivel actual</button>` : ''}</div><div class="mut sm" style="margin-top:6px">${esc(n.mensaje)}</div>${n.estado === 'SIN_CAPACIDAD' && esAdmin ? `<div class="row" style="margin-top:8px"><input type="number" min="1" step="any" placeholder="Capacidad del tanque (L)" data-cap-in="${n.vehiculo_id}" style="width:auto"><button class="btn sm pri" data-cap="${n.vehiculo_id}">Guardar</button></div>` : ''}</div>`
+    : `<div class="card" style="border-left:5px solid ${COL[n.estado]}"><div class="row"><b>⛽ ${esc(n.codigo)}</b>${n.estado !== 'OK' ? `<span class="tag ${n.estado === 'CRITICO' ? 'CRITICA' : 'ALTA'}">${n.estado === 'CRITICO' ? 'REABASTECER YA' : 'Reabastecer pronto'}</span>` : '<span class="tag ok">Nivel normal</span>'}<span class="sp"></span>${puedeReg ? `<button class="btn sm" data-aj="${n.vehiculo_id}">Ajustar nivel</button>` : ''}</div>
+      <div style="margin:10px 0 4px"><span style="font-size:26px;font-weight:800">${n.nivel_l} L</span> <span class="mut">de ${n.capacidad_l} L · ${n.pct}%</span></div>
+      <div class="prog"><i style="width:${Math.max(2, Math.min(100, n.pct))}%;background:${COL[n.estado]}"></i></div>
+      <div class="mut sm" style="margin-top:8px">≈ <b>${n.autonomia_km} km</b> de autonomía · rinde ${n.consumo_km_l} km/L${n.consumo_observado ? '' : ' (estimado)'} · ${n.km_desde_ultimo} km desde el último registro</div>
+      ${n.estado !== 'OK' ? `<div class="alert" style="margin-top:8px">Faltan ${n.litros_para_llenar} L para llenar (≈ ${bs(n.costo_para_llenar_bs)} a ${bs(n.precio)} por litro).</div>` : ''}</div>`;
+  const cabecera = `<div class="card flat row"><b>💲 Diésel: ${bs(cfg.precio_diesel_bs)} por litro</b>${esAdmin ? '<button class="btn sm" id="precio">Cambiar precio</button>' : ''}<span class="mut sm">Al registrar una carga basta con los litros o con el total: el otro dato se calcula solo. El nivel del tanque se descuenta automáticamente con los km recorridos (odómetro o GPS) y avisa cuando conviene reabastecer (menos de ${cfg.alerta_pct ?? 25}% del tanque o menos de ${cfg.alerta_km ?? 100} km de autonomía).</span></div><div class="grid" style="margin-bottom:14px">${niveles.map(tanque).join('')}</div>`;
+  m.innerHTML = pageHead('combustible', puedeReg ? '<button class="btn pri lg" id="nuevo">＋ Registrar carga</button>' : '') + cabecera + `<div class="grid2" style="margin-bottom:14px"><div class="stat purple"><div class="n">${tot.l.toFixed(1)}</div><div class="l">Litros cargados</div></div><div class="stat"><div class="n">${bs(tot.bs)}</div><div class="l">Costo total</div></div><div class="stat teal"><div class="n">${rows.length}</div><div class="l">Cargas registradas</div></div></div>
     <div class="card"><div class="hint" style="margin:0 0 6px">El rendimiento (km/L, Bs/km) se calcula entre cargas con tanque lleno y odómetro. El chofer también registra sus cargas desde el teléfono.</div>
     <div class="scroll"><table><tr><th>Fecha</th><th>Vehículo</th><th>Estación</th><th>Litros</th><th>Bs/L</th><th>Total Bs</th><th>Odómetro</th><th>Km tramo</th><th>km/L</th><th>L/100 km</th><th>Bs/km</th><th></th></tr>
     ${rows.map((r) => `<tr><td>${esc(new Date(r.cargada_en).toLocaleString())}</td><td>${esc(r.vehiculo_codigo)}</td><td>${esc(r.estacion)}</td><td>${r.litros}</td><td>${(+r.precio_litro).toFixed(2)}</td><td>${r.total_bs}</td><td>${esc(r.odometro_km ?? '—')}</td><td>${esc(r.km_tramo ?? '—')}</td><td>${esc(r.km_por_litro ?? '—')}</td><td>${esc(r.l_100km ?? '—')}</td><td>${esc(r.bs_por_km ?? '—')}</td><td>${r.alerta_consumo ? '<span class="tag CRITICA">consumo alto</span>' : ''}</td></tr>`).join('') || '<tr><td colspan="12" class="mut">Sin cargas registradas.</td></tr>'}</table></div></div>`;
-  if ($('#nuevo')) $('#nuevo').onclick = () => cargaCombustible();
+  if ($('#nuevo')) $('#nuevo').onclick = () => cargaCombustible(cfg.precio_diesel_bs);
+  if ($('#precio')) $('#precio').onclick = () => { const v = prompt('Nuevo precio del diésel (Bs por litro):', cfg.precio_diesel_bs); if (v == null) return; api('PUT', '/combustible/precio', { precio: +String(v).replace(',', '.') }).then(() => { toast('✅ Precio actualizado'); render(); }).catch((e) => toast(e.message)); };
+  m.querySelectorAll('[data-cap]').forEach((b) => (b.onclick = async () => { const v = +m.querySelector(`[data-cap-in="${b.dataset.cap}"]`).value; if (!(v > 0)) return toast('Indique los litros del tanque'); try { await api('PUT', '/vehiculos/' + b.dataset.cap, { capacidad_tanque_l: v }); toast('✅ Capacidad guardada'); render(); } catch (e) { toast(e.message); } }));
+  m.querySelectorAll('[data-aj]').forEach((b) => (b.onclick = () => ajusteNivel(niveles.find((n) => n.vehiculo_id === b.dataset.aj))));
+}
+function ajusteNivel(n) {
+  ventana('Indicar el nivel actual del tanque', `<p class="mut sm" style="margin:0">Mire el tablero y anote cuántos litros cree que hay. Desde ese dato el sistema sigue descontando solo.</p>
+    <label class="req">Litros en el tanque ahora${n.capacidad_l ? ` (capacidad ${n.capacidad_l} L)` : ''}</label><input id="nl" type="number" min="0" step="any" inputmode="decimal" value="${n.nivel_l ?? ''}"><label>Odómetro (km)</label><input id="od" type="number" min="0" inputmode="decimal"><div class="err" id="er"></div><div class="bar"><button class="btn" id="no">Cancelar</button><button class="btn pri lg" id="ok">Guardar</button></div>`, (mm, close) => {
+    $('#no', mm).onclick = close;
+    $('#ok', mm).onclick = async () => { try { await api('POST', '/combustible/ajuste', { vehiculo_id: n.vehiculo_id, nivel_l: $('#nl', mm).value, odometro_km: $('#od', mm).value }); close(); toast('✅ Nivel actualizado'); render(); } catch (e) { $('#er', mm).textContent = e.message; } };
+  });
 }
 
 // ---------- Sincronización con Google Sheets (app del teléfono) ----------
@@ -1086,17 +1115,19 @@ async function jornadaView(m) {
 }
 
 
-function cargaCombustible() {
+function cargaCombustible(precioDiesel = 20.57) {
   api('GET', '/vehiculos').then((vehs) => ventana('Registrar carga de combustible', `<p class="mut sm" style="margin:0">Los campos con <b style="color:var(--bad)">*</b> son obligatorios.</p>
     ${seccion(1, '¿Qué vehículo y cuándo?', '', `<label class="req">Vehículo</label><select id="v">${opts(vehs, '', (x) => x.id, (x) => x.codigo + ' · ' + x.placa)}</select><label class="req">Fecha de la carga</label><input id="f" type="date" value="${today()}">`)}
-    ${seccion(2, '¿Cuánto se cargó?', '', `<div class="grid2"><div><label class="req">Litros</label><input id="l" type="number" min="0" step="any" inputmode="decimal"></div><div><label class="req">Total pagado (Bs)</label><input id="t" type="number" min="0" step="any" inputmode="decimal"></div></div><div class="hint" id="pl"></div>
+    ${seccion(2, '¿Cuánto se cargó?', '', `<div class="hint" style="margin-top:0">Precio del diésel: <b>${bs(precioDiesel)}</b> por litro. Escriba los litros <b>o</b> el total: el otro se calcula solo (puede corregirlo).</div><div class="grid2"><div><label class="req">Litros</label><input id="l" type="number" min="0" step="any" inputmode="decimal"></div><div><label class="req">Total pagado (Bs)</label><input id="t" type="number" min="0" step="any" inputmode="decimal"></div></div><div class="hint" id="pl"></div><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="lleno" style="width:auto"> Llené el tanque por completo</label>
       <label>Odómetro (km)</label><input id="o" type="number" min="0" inputmode="decimal"><div class="hint">Con el odómetro se calcula el rendimiento (km por litro).</div><label>Estación de servicio</label><input id="e" placeholder="Opcional">`)}
     <div class="err" id="er"></div><div class="bar"><button class="btn" id="no">Cancelar</button><button class="btn pri lg" id="ok">Guardar carga</button></div>`, (m, close) => {
     $('#no', m).onclick = close;
-    const pl = () => { const l = +$('#l', m).value, t = +$('#t', m).value; $('#pl', m).textContent = l > 0 && t > 0 ? `Precio: ${bs(t / l)} por litro` : ''; }; $('#l', m).oninput = pl; $('#t', m).oninput = pl;
+    const pl = () => { const l = +$('#l', m).value, t = +$('#t', m).value; $('#pl', m).textContent = l > 0 && t > 0 ? `Precio: ${bs(t / l)} por litro` : ''; };
+    $('#l', m).oninput = () => { const l = +$('#l', m).value; $('#t', m).value = l > 0 ? (Math.round(l * precioDiesel * 100) / 100).toString() : ''; pl(); };   // litros → total
+    $('#t', m).oninput = () => { const t = +$('#t', m).value; $('#l', m).value = t > 0 ? (Math.round((t / precioDiesel) * 100) / 100).toString() : ''; pl(); };   // total → litros
     $('#ok', m).onclick = async () => {
-      const err = validar(m, [['#v', 'Elija el vehículo'], ['#f', 'Indique la fecha'], ['#l', 'Indique los litros'], ['#t', 'Indique el total pagado']]); if (err) return ($('#er', m).textContent = err);
-      try { await api('POST', '/combustible', { vehiculo_id: $('#v', m).value, fecha: $('#f', m).value, litros: $('#l', m).value, total_bs: $('#t', m).value, odometro_km: $('#o', m).value, estacion: $('#e', m).value }); close(); toast('✅ Carga registrada'); render(); }
+      const err = validar(m, [['#v', 'Elija el vehículo'], ['#f', 'Indique la fecha'], ['#l', 'Indique los litros o el total pagado']]); if (err) return ($('#er', m).textContent = err);
+      try { await api('POST', '/combustible', { vehiculo_id: $('#v', m).value, fecha: $('#f', m).value, litros: $('#l', m).value, total_bs: $('#t', m).value, odometro_km: $('#o', m).value, estacion: $('#e', m).value, tanque_lleno: $('#lleno', m).checked }); close(); toast('✅ Carga registrada'); render(); }
       catch (e) { $('#er', m).textContent = e.message; }
     };
   }));
@@ -1284,11 +1315,14 @@ function iniciarReporteDiario() {
 
 // ---------- Reporte semanal: plan vs ejecución, principales paradas y problemas ----------
 const DIA_CORTO = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
+const diaCorto = (f) => DIA_CORTO[(new Date(f + 'T00:00:00Z').getUTCDay() + 6) % 7];
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const nombreMes = (mes) => { const [y, m] = mes.split('-').map(Number); return `${MESES[m - 1]} ${y}`; };
 function bloquesReporteSemana(r) {
-  const t = r.totales, dif = t.real_min - t.plan_hechas_min, bl = [{ t: 'titulo', texto: 'Reporte semanal · Planificado vs Ejecutado', sub: `Semana del ${r.desde} al ${r.hasta} · generado ${new Date(r.generado_en).toLocaleString('es-BO')}` }];
-  if (!t.planificadas) return [...bl, { t: 'nota', texto: 'No hubo itinerarios aprobados en esta semana.', px: 16 }];
+  const M = !!r.mes, per = M ? 'mensual' : 'semanal', t = r.totales, dif = t.real_min - t.plan_hechas_min, bl = [{ t: 'titulo', texto: `Reporte ${per} · Planificado vs Ejecutado`, sub: `${M ? 'Mes de ' + nombreMes(r.mes) : 'Semana'} del ${r.desde} al ${r.hasta} · generado ${new Date(r.generado_en).toLocaleString('es-BO')}` }];
+  if (!t.planificadas) return [...bl, { t: 'nota', texto: `No hubo itinerarios aprobados en ${M ? 'este mes' : 'esta semana'}.`, px: 16 }];
   bl.push({ t: 'kpis', por: 5, items: [
-    { l: 'Cumplimiento semanal', v: t.cumplimiento == null ? '—' : t.cumplimiento + '%', s: `${t.ejecutadas} de ${t.planificadas} actividades`, c: t.cumplimiento >= 90 ? '#16a34a' : t.cumplimiento >= 70 ? '#d97706' : '#dc2626' },
+    { l: M ? 'Cumplimiento del mes' : 'Cumplimiento semanal', v: t.cumplimiento == null ? '—' : t.cumplimiento + '%', s: `${t.ejecutadas} de ${t.planificadas} actividades`, c: t.cumplimiento >= 90 ? '#16a34a' : t.cumplimiento >= 70 ? '#d97706' : '#dc2626' },
     { l: 'Tiempo planificado', v: dm(t.plan_min), s: `${t.itinerarios} itinerarios` },
     { l: 'Tiempo real', v: dm(t.real_min), s: `${signo(dif)} min vs plan`, c: dif > 60 ? '#dc2626' : dif > 20 ? '#d97706' : '#16a34a' },
     { l: 'Retraso promedio', v: t.retraso_prom == null ? '—' : signo(t.retraso_prom) + ' min', s: `${t.con_retraso} actividades con más de 10 min`, c: colDesv(t.retraso_prom) },
@@ -1296,17 +1330,18 @@ function bloquesReporteSemana(r) {
     { l: 'No realizadas', v: String(t.planificadas - t.ejecutadas), s: `${t.omitidas} omitidas`, c: t.planificadas - t.ejecutadas ? '#dc2626' : '#16a34a' },
     { l: 'Cambios al plan', v: String(t.cambios), s: 'versiones tras aprobar', c: t.cambios ? '#d97706' : '#16a34a' },
     { l: 'Kilómetros', v: `${t.km_real} km`, s: `plan estimado ${t.km_plan} km` },
-    { l: 'Fuera del punto', v: String(t.fuera_geocerca), s: 'llegadas fuera de geocerca', c: t.fuera_geocerca ? '#d97706' : '#16a34a' },
-    { l: 'Vehículos con plan', v: String(r.vehiculos.length) },
+    { l: 'Sin registro del chofer', v: String(t.sin_registro || 0), s: 'actividades pasadas sin ningún dato', c: t.sin_registro ? '#dc2626' : '#16a34a' },
+    { l: 'Combustible', v: bs(t.combustible_bs || 0), s: `${t.combustible_l || 0} L en ${t.cargas || 0} carga/s` },
   ] });
-  const lect = [`La semana cerró con ${t.cumplimiento}% de cumplimiento (${t.ejecutadas}/${t.planificadas}).`];
-  if (r.peores_dias[0] && r.peores_dias[0].cumplimiento < 100) lect.push(`El día más débil fue el ${DIA_CORTO[(new Date(r.peores_dias[0].fecha + 'T00:00:00Z').getUTCDay() + 6) % 7]} ${r.peores_dias[0].fecha} (${r.peores_dias[0].cumplimiento}%).`);
+  const lect = [`${M ? 'El mes' : 'La semana'} cerró con ${t.cumplimiento}% de cumplimiento (${t.ejecutadas}/${t.planificadas}).`];
+  if (t.sin_registro) lect.push(`${t.sin_registro} actividades de días pasados no tienen ningún registro del chofer (no se marcó salida, llegada ni omisión).`);
+  if (r.peores_dias[0] && r.peores_dias[0].cumplimiento < 100) lect.push(`El día más débil fue el ${diaCorto(r.peores_dias[0].fecha)} ${r.peores_dias[0].fecha} (${r.peores_dias[0].cumplimiento}%).`);
   if (r.causas[0]?.minutos) lect.push(`La principal causa de pérdida fue ${CAUSA_TXT[r.causas[0].tipo] || r.causas[0].tipo} (${r.causas[0].minutos} min en ${r.causas[0].n} incidencia/s).`);
   if (r.lugares_retraso[0]) lect.push(`El lugar con más retraso fue ${r.lugares_retraso[0].lugar} (+${r.lugares_retraso[0].retraso_prom} min en promedio).`);
   bl.push({ t: 'nota', texto: lect.join(' '), px: 15, b: true, c: '#0f172a' });
   bl.push({ t: 'h', texto: 'Planificado vs ejecutado por día' });
   bl.push({ t: 'tabla', cols: [{ h: 'Día', w: 0.14 }, { h: 'Itin.', w: 0.06, a: 'r' }, { h: 'Actividades plan', w: 0.1, a: 'r' }, { h: 'Hechas', w: 0.08, a: 'r' }, { h: 'Cumpl.', w: 0.08, a: 'r' }, { h: 'Tiempo plan', w: 0.11, a: 'r' }, { h: 'Tiempo real', w: 0.11, a: 'r' }, { h: 'Diferencia', w: 0.1, a: 'r' }, { h: 'Con retraso', w: 0.08, a: 'r' }, { h: 'Retraso prom.', w: 0.08, a: 'r' }, { h: 'Km real', w: 0.06, a: 'r' }],
-    filas: r.dias.map((d, i) => d.planificadas ? [`${DIA_CORTO[i]} ${d.fecha.slice(5)}`, String(d.itinerarios), String(d.planificadas), String(d.ejecutadas), { t: d.cumplimiento + '%', c: d.cumplimiento >= 90 ? '#16a34a' : d.cumplimiento >= 70 ? '#d97706' : '#dc2626', b: true }, dm(d.plan_min), dm(d.real_min), { t: dm(d.real_min - d.plan_hechas_min), c: d.real_min - d.plan_hechas_min > 20 ? '#d97706' : '#0f172a' }, String(d.con_retraso), { t: d.retraso_prom == null ? '—' : signo(d.retraso_prom) + ' min', c: colDesv(d.retraso_prom), b: true }, String(d.km_real)] : [`${DIA_CORTO[i]} ${d.fecha.slice(5)}`, { t: 'sin plan', c: '#94a3b8' }, '', '', '', '', '', '', '', '', '']) });
+    filas: r.dias.filter((d) => !M || d.planificadas).map((d) => d.planificadas ? [`${diaCorto(d.fecha)} ${d.fecha.slice(5)}`, String(d.itinerarios), String(d.planificadas), String(d.ejecutadas), { t: d.cumplimiento + '%', c: d.cumplimiento >= 90 ? '#16a34a' : d.cumplimiento >= 70 ? '#d97706' : '#dc2626', b: true }, dm(d.plan_min), dm(d.real_min), { t: dm(d.real_min - d.plan_hechas_min), c: d.real_min - d.plan_hechas_min > 20 ? '#d97706' : '#0f172a' }, String(d.con_retraso), { t: d.retraso_prom == null ? '—' : signo(d.retraso_prom) + ' min', c: colDesv(d.retraso_prom), b: true }, String(d.km_real)] : [`${diaCorto(d.fecha)} ${d.fecha.slice(5)}`, { t: 'sin plan', c: '#94a3b8' }, '', '', '', '', '', '', '', '', '']) });
   bl.push({ t: 'h', texto: 'Principales paradas', sub: '  lugares con más visitas operativas (carga, descarga, entrega)' });
   bl.push({ t: 'tabla', vacio: 'Sin paradas registradas', cols: [{ h: 'Lugar', w: 0.28 }, { h: 'Visitas', w: 0.08, a: 'r' }, { h: 'Hechas', w: 0.08, a: 'r' }, { h: 'No realizadas', w: 0.1, a: 'r' }, { h: 'Tiempo plan', w: 0.12, a: 'r' }, { h: 'Tiempo real', w: 0.12, a: 'r' }, { h: 'Retraso prom.', w: 0.12, a: 'r' }, { h: 'Kg movidos', w: 0.1, a: 'r' }],
     filas: r.paradas.map((p) => [p.lugar, String(p.visitas), String(p.hechas), { t: String(p.no_realizadas), c: p.no_realizadas ? '#dc2626' : '#0f172a', b: !!p.no_realizadas }, dm(p.plan_min), p.hechas ? dm(p.real_min) : '—', { t: p.retraso_prom == null ? '—' : signo(p.retraso_prom) + ' min', c: colDesv(p.retraso_prom), b: true }, String(p.kg)]) });
@@ -1315,14 +1350,28 @@ function bloquesReporteSemana(r) {
   bl.push({ t: 'tabla', vacio: 'Sin incidencias registradas en la semana', cols: [{ h: 'Causa de la incidencia', w: 0.5 }, { h: 'Veces', w: 0.15, a: 'r' }, { h: 'Minutos perdidos', w: 0.2, a: 'r' }, { h: 'Causaron retraso', w: 0.15, a: 'r' }], filas: r.causas.map((c) => [CAUSA_TXT[c.tipo] || c.tipo, String(c.n), { t: dm(c.minutos), c: c.minutos ? '#dc2626' : '#0f172a', b: true }, String(c.retrasos || 0)]) });
   if (r.lugares_retraso.length) { bl.push({ t: 'h', texto: 'Lugares donde más se atrasa' }); bl.push({ t: 'tabla', cols: [{ h: 'Lugar', w: 0.5 }, { h: 'Visitas hechas', w: 0.2, a: 'r' }, { h: 'Retraso promedio', w: 0.3, a: 'r' }], filas: r.lugares_retraso.map((x) => [x.lugar, String(x.hechas), { t: '+' + x.retraso_prom + ' min', c: colDesv(x.retraso_prom), b: true }]) }); }
   if (r.no_realizadas.length) { bl.push({ t: 'h', texto: 'Actividades que no se realizaron' }); bl.push({ t: 'tabla', cols: [{ h: 'Lugar / actividad', w: 0.6 }, { h: 'Veces', w: 0.2, a: 'r' }, { h: 'Omitidas por el chofer', w: 0.2, a: 'r' }], filas: r.no_realizadas.map((x) => [x.lugar, String(x.n), String(x.omitidas)]) }); }
-  if (r.cambios.length) { bl.push({ t: 'h', texto: 'Cambios al plan después de aprobarlo' }); bl.push({ t: 'tabla', cols: [{ h: 'Día', w: 0.12 }, { h: 'Vehículo', w: 0.12 }, { h: 'Versión', w: 0.08, a: 'c' }, { h: 'Motivo', w: 0.45 }, { h: 'Quién', w: 0.23 }], filas: r.cambios.map((c) => [c.fecha, c.vehiculo, 'v' + c.version, c.motivo || '—', c.usuario || '—']) }); }
+  if (r.cambios.length) { bl.push({ t: 'h', texto: 'Cambios al plan después de aprobarlo' }); bl.push({ t: 'tabla', cols: [{ h: 'Día', w: 0.12 }, { h: 'Vehículo', w: 0.12 }, { h: 'Versión', w: 0.08, a: 'c' }, { h: 'Motivo', w: 0.45 }, { h: 'Quién', w: 0.23 }], filas: r.cambios.slice(0, 20).map((c) => [c.fecha, c.vehiculo, 'v' + c.version, c.motivo || '—', c.usuario || '—']) }); }
   bl.push({ t: 'h', texto: 'Por vehículo' });
   bl.push({ t: 'tabla', cols: [{ h: 'Vehículo', w: 0.2 }, { h: 'Actividades', w: 0.12, a: 'r' }, { h: 'Hechas', w: 0.12, a: 'r' }, { h: 'Cumplimiento', w: 0.14, a: 'r' }, { h: 'Tiempo plan', w: 0.14, a: 'r' }, { h: 'Tiempo real', w: 0.14, a: 'r' }, { h: 'Km real', w: 0.14, a: 'r' }], filas: r.vehiculos.map((v) => [v.vehiculo, String(v.visitas), String(v.hechas), { t: v.cumplimiento + '%', c: v.cumplimiento >= 90 ? '#16a34a' : v.cumplimiento >= 70 ? '#d97706' : '#dc2626', b: true }, dm(v.plan_min), dm(v.real_min), String(v.km_real)]) });
   return bl;
 }
 const lunesDe = (f) => { const d = new Date(f + 'T00:00:00Z'); return new Date(d.getTime() - ((d.getUTCDay() + 6) % 7) * 864e5).toISOString().slice(0, 10); };
-async function generarReporteSemana(fecha, detalle) { const r = await api('GET', '/reportes/semana?fecha=' + fecha); return { r, cv: dibujarImagen(detalle ? bloquesReporteSemana(r) : bloquesEjecutivoSemana(r)) }; }
-async function verReporteSemana(fecha, detalle) { try { const { r, cv } = await generarReporteSemana(fecha, detalle); verImagen('Reporte semanal ' + r.desde, cv, 'Reporte-semanal-' + (detalle ? 'detallado-' : '') + r.desde); } catch (e) { toast(e.message); } }
+// «fecha» es una fecha (informe de su semana) o AAAA-MM (informe del mes completo)
+async function generarReporteSemana(fecha, detalle) { const r = await api('GET', '/reportes/semana?' + (fecha.length === 7 ? 'mes=' : 'fecha=') + fecha); return { r, cv: dibujarImagen(detalle ? bloquesReporteSemana(r) : bloquesEjecutivoSemana(r)) }; }
+async function verReporteSemana(fecha, detalle) { try { const { r, cv } = await generarReporteSemana(fecha, detalle); verImagen((r.mes ? 'Reporte mensual ' + r.mes : 'Reporte semanal ' + r.desde), cv, (r.mes ? 'Reporte-mensual-' : 'Reporte-semanal-') + (detalle ? 'detallado-' : '') + (r.mes || r.desde)); } catch (e) { toast(e.message); } }
+// Descarga en CSV (se abre en Excel) el detalle actividad por actividad: planificado vs ejecutado de un período
+async function descargarDetalleCSV(desde, hasta, nombre) {
+  try {
+    const r = await api('GET', `/reportes/detalle?desde=${desde}&hasta=${hasta}`);
+    if (!r.filas.length) return toast('No hay actividades planificadas en ese período');
+    const cab = ['Fecha', 'Vehículo', 'Chofer', 'N°', 'Tipo', 'Actividad', 'Origen', 'Destino', 'Plan inicio', 'Plan fin', 'Plan (min)', 'Real inicio', 'Real fin', 'Real (min)', 'Diferencia (min)', 'Desv. inicio (min)', 'Desv. fin (min)', 'Estado', 'Km plan', 'Km real', 'Kg plan', 'Kg real', 'Incidencias', 'Min. perdidos', 'Observaciones'];
+    const q = (v) => { const s = v == null ? '' : String(v); return /[";\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const filas = r.filas.map((f) => [f.fecha, f.vehiculo, f.chofer, f.n, f.tipo, f.actividad, f.origen, f.destino, f.plan_ini, f.plan_fin, f.plan_min, f.real_ini, f.real_fin, f.real_min, f.real_min != null ? f.real_min - f.plan_min : '', f.desv_ini, f.desv_fin, f.estado, f.km_plan, f.km_real, f.kg_plan, f.kg_real, f.incidencias, f.min_perdidos, f.observaciones]);
+    const csv = '﻿' + [cab, ...filas].map((l) => l.map(q).join(';')).join('\n');
+    const donde = await guardarArchivo(new Blob([csv], { type: 'text/csv;charset=utf-8' }), nombre, { compartir: true });
+    toast(donde ? `📥 ${nombre} guardado en ${donde}` : 'No se pudo guardar el archivo');
+  } catch (e) { toast(e.message); }
+}
 async function revisarReporteSemanal() {   // domingo desde las 19:00 (semana en curso) o, si no se generó, la semana anterior al abrir la app
   if (!state.token || !['ADMIN', 'PLANIFICADOR', 'CONSULTA'].includes(state.user?.rol)) return;
   const ahora = new Date(), dom = ahora.getDay() === 0 && ahora.getHours() >= HORA_REPORTE, base = dom ? today() : today(-7), lun = lunesDe(base), k = 'lc_rep_sem_' + lun;
@@ -1340,8 +1389,8 @@ const ACCION_CAUSA = { TRAFICO: 'Evaluar adelantar la salida o reprogramar tramo
 const semC = (v, ok = 90, med = 70) => (v == null ? '#64748b' : v >= ok ? '#16a34a' : v >= med ? '#d97706' : '#dc2626');
 
 function bloquesEjecutivoSemana(r) {
-  const t = r.totales, dif = t.real_min - t.plan_hechas_min, bl = [{ t: 'titulo', texto: 'Informe gerencial semanal · Plan vs Ejecución', sub: `Semana del ${r.desde} al ${r.hasta}` }];
-  if (!t.planificadas) return [...bl, { t: 'nota', texto: 'No hubo itinerarios aprobados en esta semana.', px: 16 }];
+  const M = !!r.mes, t = r.totales, dif = t.real_min - t.plan_hechas_min, bl = [{ t: 'titulo', texto: `Informe gerencial ${M ? 'mensual' : 'semanal'} · Plan vs Ejecución`, sub: M ? `${nombreMes(r.mes)} · del ${r.desde} al ${r.hasta}` : `Semana del ${r.desde} al ${r.hasta}` }];
+  if (!t.planificadas) return [...bl, { t: 'nota', texto: `No hubo itinerarios aprobados en ${M ? 'este mes' : 'esta semana'}.`, px: 16 }];
   bl.push({ t: 'kpis', por: 5, items: [
     { l: 'Cumplimiento del plan', v: t.cumplimiento + '%', s: `${t.ejecutadas} de ${t.planificadas} actividades`, c: semC(t.cumplimiento) },
     { l: 'Tiempo real vs plan', v: signo(dif) + ' min', s: `${dm(t.real_min)} de ${dm(t.plan_min)}`, c: dif > 60 ? '#dc2626' : dif > 20 ? '#d97706' : '#16a34a' },
@@ -1351,12 +1400,15 @@ function bloquesEjecutivoSemana(r) {
   ] });
   const c1 = r.causas.find((c) => c.minutos > 0) || r.causas[0], pd = r.peores_dias[0], lp = r.lugares_retraso[0], con = [];
   con.push({ t: `Cumplimiento de ${t.cumplimiento}%: se hicieron ${t.ejecutadas} de ${t.planificadas} actividades; ${t.km_real} km recorridos.`, c: semC(t.cumplimiento) });
-  if (pd && pd.cumplimiento < 100) con.push({ t: `Día más débil: ${DIA_CORTO[(new Date(pd.fecha + 'T00:00:00Z').getUTCDay() + 6) % 7]} ${pd.fecha.slice(5)} con ${pd.cumplimiento}% de cumplimiento.`, c: '#d97706' });
+  if (t.sin_registro) con.push({ t: `${t.sin_registro} actividades de días pasados quedaron sin ningún registro del chofer: revisar que marque salida, llegada y fin en la app.`, c: '#dc2626' });
+  if (pd && pd.cumplimiento < 100) con.push({ t: `Día más débil: ${diaCorto(pd.fecha)} ${pd.fecha.slice(5)} con ${pd.cumplimiento}% de cumplimiento.`, c: '#d97706' });
+  if (t.cargas) con.push({ t: `Combustible: ${t.combustible_l} L por ${bs(t.combustible_bs)} en ${t.cargas} carga/s${t.km_real ? ` (≈ ${bs(t.combustible_bs / t.km_real)} por km con ${t.km_real} km reales)` : ''}.`, c: '#0f172a' });
   if (c1) con.push({ t: `Principal problema: ${CAUSA_TXT[c1.tipo] || c1.tipo} (${c1.n} vez/veces${c1.minutos ? `, ${c1.minutos} min perdidos` : ''}).${ACCION_CAUSA[c1.tipo] ? ' Acción sugerida: ' + ACCION_CAUSA[c1.tipo] : ''}`, c: '#dc2626' });
   if (lp) con.push({ t: `Mayor retraso en ${lp.lugar}: +${lp.retraso_prom} min en promedio.`, c: '#d97706' });
   if (t.cambios) con.push({ t: `El plan se modificó ${t.cambios} vez/veces después de aprobarse.`, c: '#d97706' });
   bl.push({ t: 'lista', titulo: 'Conclusiones', items: con });
-  bl.push({ t: 'barras', titulo: 'Cumplimiento por día', items: r.dias.map((d, i) => ({ l: `${DIA_CORTO[i]} ${d.fecha.slice(5)}`, v: d.planificadas ? d.cumplimiento : 0, c: d.planificadas ? semC(d.cumplimiento) : '#cbd5e1', t: d.planificadas ? `${d.cumplimiento}% · ${d.ejecutadas}/${d.planificadas}${d.retraso_prom != null ? ` · ${signo(d.retraso_prom)} min` : ''}` : 'sin plan' })) });
+  if (M) bl.push({ t: 'barras', titulo: 'Cumplimiento por semana', items: r.semanas.map((s) => ({ l: `${s.desde.slice(5)} al ${s.hasta.slice(5)}`, v: s.planificadas ? s.cumplimiento : 0, c: s.planificadas ? semC(s.cumplimiento) : '#cbd5e1', t: s.planificadas ? `${s.cumplimiento}% · ${s.ejecutadas}/${s.planificadas} · ${dm(s.real_min)} real vs ${dm(s.plan_hechas_min)} plan` : 'sin plan' })) });
+  else bl.push({ t: 'barras', titulo: 'Cumplimiento por día', items: r.dias.map((d) => ({ l: `${diaCorto(d.fecha)} ${d.fecha.slice(5)}`, v: d.planificadas ? d.cumplimiento : 0, c: d.planificadas ? semC(d.cumplimiento) : '#cbd5e1', t: d.planificadas ? `${d.cumplimiento}% · ${d.ejecutadas}/${d.planificadas}${d.retraso_prom != null ? ` · ${signo(d.retraso_prom)} min` : ''}` : 'sin plan' })) });
   if (r.causas.some((c) => c.minutos)) { const mx = Math.max(...r.causas.map((c) => c.minutos)); bl.push({ t: 'barras', titulo: 'Principales problemas (minutos perdidos)', lw: 230, max: mx, items: r.causas.filter((c) => c.minutos).slice(0, 4).map((c) => ({ l: CAUSA_TXT[c.tipo] || c.tipo, v: c.minutos, c: '#dc2626', t: `${c.minutos} min · ${c.n}×` })) }); }
   if (r.paradas.length) bl.push({ t: 'tabla', cols: [{ h: 'Principales paradas', w: 0.4 }, { h: 'Visitas', w: 0.12, a: 'r' }, { h: 'No realizadas', w: 0.16, a: 'r' }, { h: 'Tiempo real', w: 0.16, a: 'r' }, { h: 'Retraso prom.', w: 0.16, a: 'r' }], filas: r.paradas.slice(0, 5).map((p) => [p.lugar, String(p.visitas), { t: String(p.no_realizadas), c: p.no_realizadas ? '#dc2626' : '#0f172a', b: !!p.no_realizadas }, p.hechas ? dm(p.real_min) : '—', { t: p.retraso_prom == null ? '—' : signo(p.retraso_prom) + ' min', c: colDesv(p.retraso_prom), b: true }]) });
   return bl;
