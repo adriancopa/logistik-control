@@ -493,9 +493,11 @@ const pinIcono = (txt, cls = '') => L.divIcon({ html: `<div class="pin ${cls}">$
 // ===== Tiempo y tipos de actividad (tabla de ruteo) =====
 const durTxt = (min) => `${String(Math.floor(Math.max(0, min) / 60)).padStart(2, '0')}:${String(Math.max(0, min) % 60).padStart(2, '0')}`;
 const parseDur = (t) => { t = String(t ?? '').trim(); let m = /^(\d{1,2}):(\d{2})$/.exec(t); if (m) return +m[1] * 60 + +m[2]; m = /^(\d+(?:[.,]\d+)?)\s*h$/i.exec(t); if (m) return Math.round(parseFloat(m[1].replace(',', '.')) * 60); m = /^(\d+)\s*(?:min)?$/i.exec(t); return m ? +m[1] : null; };
-const RT = [['VIAJE', '🚚 Viaje'], ['CARGA', '⬆️ Cargar'], ['DESCARGA', '⬇️ Descargar (kg)'], ['DESCARGA_TOTAL', '⬇️ Descargar todo'], ['ESPERA', '🍽️ Almuerzo / pausa'], ['OTRO', '📌 Otra tarea'], ['ENTREGA_VEHICULO', '🏁 Entregar vehículo']];
-const rtDe = (a) => (['VIAJE', 'ENTREGA_VEHICULO', 'ESPERA'].includes(a.tipo) ? a.tipo : a.carga_tipo === 'DESCARGA_TOTAL' ? 'DESCARGA_TOTAL' : a.carga_tipo === 'DESCARGA' || (!a.carga_tipo && a.peso_kg < 0) ? 'DESCARGA' : a.carga_tipo === 'CARGA' || (!a.carga_tipo && a.peso_kg > 0) ? 'CARGA' : 'OTRO');
-const aplicarRt = (a, rt) => { const m = { VIAJE: ['VIAJE', 'SOLO_VIAJE'], ENTREGA_VEHICULO: ['ENTREGA_VEHICULO', 'SOLO_VIAJE'], ESPERA: ['ESPERA', 'SOLO_VIAJE'], OTRO: ['OTRO', 'SOLO_VIAJE'], CARGA: ['CARGA', 'CARGA'], DESCARGA: ['DESCARGA', 'DESCARGA'], DESCARGA_TOTAL: ['DESCARGA', 'DESCARGA_TOTAL'] }[rt]; a.tipo = m[0]; a.carga_tipo = m[1]; };
+const RT = [['VIAJE', '🚚 Viaje'], ['CARGA', '⬆️ Cargar'], ['DESCARGA', '⬇️ Descargar (kg)'], ['DESCARGA_TOTAL', '⬇️ Descargar todo'], ['ESPERA', '⏳ Espera (cola, cliente)'], ['ALMUERZO', '🍽️ Almuerzo'], ['DESCANSO', '☕ Descanso'], ['COMBUSTIBLE', '⛽ Cargar combustible'], ['MANTENIMIENTO', '🔧 Lavado / revisión'], ['TRAMITE', '📄 Trámite / documentos'], ['OTRO', '📌 Otra tarea'], ['ENTREGA_VEHICULO', '🏁 Entregar vehículo']];
+const PAUSA_TIPOS = ['ESPERA', 'ALMUERZO', 'DESCANSO', 'COMBUSTIBLE', 'MANTENIMIENTO', 'TRAMITE'];   // tiempos del vehículo que no son viaje ni carga
+const nombreRT = (k) => ((RT.find((x) => x[0] === k) || [0, 'Tarea'])[1] || '').replace(/^\S+\s/, '').replace(/ \(.*\)$/, '');
+const rtDe = (a) => (['VIAJE', 'ENTREGA_VEHICULO', ...PAUSA_TIPOS].includes(a.tipo) ? a.tipo : a.carga_tipo === 'DESCARGA_TOTAL' ? 'DESCARGA_TOTAL' : a.carga_tipo === 'DESCARGA' || (!a.carga_tipo && a.peso_kg < 0) ? 'DESCARGA' : a.carga_tipo === 'CARGA' || (!a.carga_tipo && a.peso_kg > 0) ? 'CARGA' : 'OTRO');
+const aplicarRt = (a, rt) => { const m = { VIAJE: ['VIAJE', 'SOLO_VIAJE'], ENTREGA_VEHICULO: ['ENTREGA_VEHICULO', 'SOLO_VIAJE'], ...Object.fromEntries(PAUSA_TIPOS.map((k) => [k, [k, 'SOLO_VIAJE']])), OTRO: ['OTRO', 'SOLO_VIAJE'], CARGA: ['CARGA', 'CARGA'], DESCARGA: ['DESCARGA', 'DESCARGA'], DESCARGA_TOTAL: ['DESCARGA', 'DESCARGA_TOTAL'] }[rt]; a.tipo = m[0]; a.carga_tipo = m[1]; };
 
 // ===== Pegar desde Excel: reconoce qué hace cada fila y en qué lugar =====
 const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -523,7 +525,12 @@ function clasificarTexto(texto, pos, lugares) {
   const enExplicito = f && (new RegExp('\\ben ' + f.al.replace(/ /g, ' ') + '\\b').test(t) || /\([^)]*\)/.test(String(texto)) && norm(String(texto).match(/\(([^)]*)\)/)?.[1]).includes(f.al));
   const aqui = (pos && !enExplicito) ? pos : (fid || pos || null);
   const op = (rt, lugar, mag = 0) => ({ rt, origen: lugar, destino: lugar, mag, actividad: String(texto).trim() });
-  if (hay(/\b(almuerzo|descanso|refrigerio|pausa|espera)\b/)) return [op('ESPERA', pos || fid)];
+  if (hay(/\b(almuerzo|almorzar|refrigerio)\b/)) return [op('ALMUERZO', pos || fid)];
+  if (hay(/\b(descanso|descansar|pausa)\b/)) return [op('DESCANSO', pos || fid)];
+  if (hay(/\b(espera|esperar)\b/)) return [op('ESPERA', pos || fid)];
+  if (hay(/\b(combustible|diesel|gasolina|surtidor)\b/)) return [op('COMBUSTIBLE', fid || pos)];
+  if (hay(/\b(lavado|lavar|revision|taller|mantenimiento)\b/)) return [op('MANTENIMIENTO', fid || pos)];
+  if (hay(/\b(tramite|tramites|documentos|papeles|aduana)\b/)) return [op('TRAMITE', fid || pos)];
   if (hay(/entreg\w* (de |del )?(el )?vehiculo/)) return [{ rt: 'ENTREGA_VEHICULO', origen: pos, destino: fid || pos, mag: 0, actividad: String(texto).trim() }];
   const desc = hay(/\b(descarga|descargar|descargue)\b/), carg = hay(/\b(carguio|carga|cargar|recojo|recoger|recoleccion)\b/);
   if (desc && carg) return [op('DESCARGA_TOTAL', aqui, 0), op('CARGA', aqui, kgv)].map((p, i) => ({ ...p, actividad: String(texto).trim() + (i ? ' (carga)' : ' (descarga)') }));
@@ -605,31 +612,39 @@ function itinEditor(box, it, ubs, pend, edit, ej) {
       <button class="tile teal" data-k="descarga"><span class="i">⬇️</span><div><b>Descargar</b><span>Entregar mercadería en un lugar</span></div></button>
       <button class="tile purple" data-k="pedidos"><span class="i">🧾</span><div><b>Llevar pedidos aprobados</b><span>${libres.length ? libres.length + ' pedido(s) esperando' : 'No hay pedidos esperando'}</span></div></button>
       <button class="tile orange" data-k="viaje"><span class="i">🚚</span><div><b>Solo ir a un lugar</b><span>Viaje sin cargar ni descargar</span></div></button>
-      <button class="tile rose" data-k="pausa"><span class="i">🍽️</span><div><b>Almuerzo / pausa</b><span>Tiempo sin operar</span></div></button>
+      <button class="tile rose" data-k="almuerzo"><span class="i">🍽️</span><div><b>Almuerzo</b><span>Hora de almuerzo del chofer</span></div></button>
+      <button class="tile" data-k="espera"><span class="i">⏳</span><div><b>Espera</b><span>En cola, o esperando al cliente</span></div></button>
+      <button class="tile" data-k="descanso"><span class="i">☕</span><div><b>Descanso</b><span>Pausa corta</span></div></button>
+      <button class="tile orange" data-k="combustible"><span class="i">⛽</span><div><b>Cargar combustible</b><span>Parada en el surtidor</span></div></button>
+      <button class="tile teal" data-k="mantenimiento"><span class="i">🔧</span><div><b>Lavado / revisión</b><span>Taller, lavado o revisión</span></div></button>
+      <button class="tile purple" data-k="tramite"><span class="i">📄</span><div><b>Trámite / documentos</b><span>Papeles, aduana, oficina</span></div></button>
       <button class="tile slate" data-k="fin"><span class="i">🏁</span><div><b>Entregar el vehículo</b><span>Fin del recorrido</span></div></button></div>`, (m, close) => m.querySelectorAll('[data-k]').forEach((b) => (b.onclick = () => { close(); b.dataset.k === 'pedidos' ? elegirPedidos() : formParada(b.dataset.k); })));
   }
   function formParada(k) {
-    const cur = posActual(), titulo = { carga: '⬆️ Cargar', descarga: '⬇️ Descargar', viaje: '🚚 Solo ir a un lugar', pausa: '🍽️ Almuerzo / pausa', fin: '🏁 Entregar el vehículo' }[k];
+    // tipo, título, descripción, duración sugerida, ¿pide un lugar? (almuerzo, espera y descanso ocurren donde está el vehículo)
+    const PU = { almuerzo: ['ALMUERZO', '🍽️ Almuerzo', 'Almuerzo', '01:00', false], espera: ['ESPERA', '⏳ Espera', 'Espera', '00:30', false], descanso: ['DESCANSO', '☕ Descanso', 'Descanso', '00:15', false], combustible: ['COMBUSTIBLE', '⛽ Cargar combustible', 'Cargar combustible', '00:20', true], mantenimiento: ['MANTENIMIENTO', '🔧 Lavado / revisión', 'Lavado / revisión', '00:30', true], tramite: ['TRAMITE', '📄 Trámite / documentos', 'Trámite / documentos', '00:30', true] }[k];
+    const sinLugar = !!PU && !PU[4];
+    const cur = posActual(), titulo = PU ? PU[1] : { carga: '⬆️ Cargar', descarga: '⬇️ Descargar', viaje: '🚚 Solo ir a un lugar', fin: '🏁 Entregar el vehículo' }[k];
     const aBordo = acts.length ? acts[acts.length - 1]._abordo : 0;
     ventana(titulo, `${cur ? `<div class="how" style="margin-top:4px">El vehículo está ahora en <b>${esc(nom(cur))}</b> y lleva <b>${kg(aBordo)}</b>.</div>` : seccion('📍', '¿Desde dónde sale el vehículo?', 'Punto de partida', selLugar('ps', state.ultimoPartida || ''))}
-      ${k === 'pausa' ? '' : seccion(k === 'fin' ? '🏁' : '📍', k === 'carga' ? '¿Dónde carga?' : k === 'descarga' ? '¿Dónde descarga?' : k === 'fin' ? '¿Dónde deja el vehículo?' : '¿A qué lugar va?', 'Elija un lugar o agréguelo con su punto de Google Maps', selLugar('pl', cur && ['carga', 'descarga'].includes(k) ? cur : ''))}
+      ${sinLugar ? '' : seccion(k === 'fin' ? '🏁' : '📍', k === 'carga' ? '¿Dónde carga?' : k === 'descarga' ? '¿Dónde descarga?' : k === 'fin' ? '¿Dónde deja el vehículo?' : '¿A qué lugar va?', 'Elija un lugar o agréguelo con su punto de Google Maps', selLugar('pl', cur && ['carga', 'descarga'].includes(k) ? cur : ''))}
       ${k === 'carga' ? seccion('⚖️', '¿Qué carga?', '', `<label>Material</label><input id="ma" placeholder="Ej.: Envases PEAD"><label class="req">Peso (kg)</label><input id="pe" type="number" min="0" step="any" inputmode="decimal"><div class="hint">Capacidad del vehículo: ${kg(it.capacidad_kg)}${aBordo ? ` · ya lleva ${kg(aBordo)}` : ''}</div>`) : ''}
       ${k === 'descarga' ? seccion('⚖️', '¿Cuánto descarga?', '', `<div class="seg"><label><input type="radio" name="dq" value="TODO" checked><span>Todo lo que lleva<small>${kg(aBordo)}</small></span></label><label><input type="radio" name="dq" value="PARTE"><span>Una cantidad<small>indicar kg</small></span></label></div><div id="dparte" hidden><label class="req">Peso a descargar (kg)</label><input id="pe" type="number" min="0" step="any" inputmode="decimal"></div><label>Material</label><input id="ma" placeholder="Opcional">`) : ''}
-      ${['carga', 'descarga', 'pausa'].includes(k) ? seccion('⏱️', '¿Cuánto tiempo toma?', '', `<label>Duración (hh:mm o minutos)</label><input id="mn" value="${k === 'pausa' ? '01:00' : '00:30'}" placeholder="00:30">`) : ''}
+      ${['carga', 'descarga'].includes(k) || PU ? seccion('⏱️', '¿Cuánto tiempo toma?', '', `<label>Duración (hh:mm o minutos)</label><input id="mn" value="${PU ? PU[3] : '00:30'}" placeholder="00:30">`) : ''}
       <div class="err" id="er"></div><div class="bar"><button class="btn" id="no">Cancelar</button><button class="btn pri lg" id="ok">Agregar al itinerario</button></div>`, (m, close) => {
       enlazarLugares(m); $('#no', m).onclick = close;
       m.querySelectorAll('input[name=dq]').forEach((r) => (r.onchange = () => ($('#dparte', m).hidden = m.querySelector('input[name=dq]:checked').value !== 'PARTE')));
       $('#ok', m).onclick = () => {
-        const reglas = [...(cur ? [] : [['#ps', 'Elija desde dónde sale el vehículo']]), ...(k === 'pausa' ? [] : [['#pl', 'Elija el lugar']])]; let err = validar(m, reglas);
+        const reglas = [...(cur ? [] : [['#ps', 'Elija desde dónde sale el vehículo']]), ...(sinLugar ? [] : [['#pl', 'Elija el lugar']])]; let err = validar(m, reglas);
         const modo = k === 'descarga' ? m.querySelector('input[name=dq]:checked').value : null;
         if (!err && (k === 'carga' || modo === 'PARTE') && !(+$('#pe', m).value > 0)) { $('#pe', m).classList.add('invalid'); err = 'Indique el peso en kg'; }
         if (err) return ($('#er', m).textContent = err);
-        const origen = cur || $('#ps', m).value, lugar = k === 'pausa' ? origen : $('#pl', m).value; if (!cur) state.ultimoPartida = origen;
+        const origen = cur || $('#ps', m).value, lugar = sinLugar ? origen : $('#pl', m).value; if (!cur) state.ultimoPartida = origen;
         if (k === 'viaje' && origen === lugar) return ($('#er', m).textContent = 'El vehículo ya está en ese lugar. Elija otro destino.');
         const min = Math.max(5, parseDur($('#mn', m)?.value) ?? 30), mat = $('#ma', m)?.value.trim(), antes = acts.length; agregarViaje(origen, lugar);
         if (k === 'carga') acts.push(nuevaAct('CARGA', lugar, lugar, 'CARGA', +$('#pe', m).value, `Cargar${mat ? ' ' + mat : ''} en ${nom(lugar)}`, finActual(), min));
         else if (k === 'descarga') acts.push(nuevaAct('DESCARGA', lugar, lugar, modo === 'TODO' ? 'DESCARGA_TOTAL' : 'DESCARGA', modo === 'TODO' ? 0 : +$('#pe', m).value, `Descargar${mat ? ' ' + mat : ''} en ${nom(lugar)}`, finActual(), min));
-        else if (k === 'pausa') acts.push(nuevaAct('ESPERA', lugar, lugar, 'SOLO_VIAJE', 0, 'Almuerzo / pausa', finActual(), min));
+        else if (PU) acts.push(nuevaAct(PU[0], lugar, lugar, 'SOLO_VIAJE', 0, PU[2] + (PU[4] ? ' en ' + nom(lugar) : ''), finActual(), min));
         else if (k === 'fin') { if (acts.length > antes) { const v = acts[acts.length - 1]; v.tipo = 'ENTREGA_VEHICULO'; v.actividad = `Entregar el vehículo en ${nom(lugar)}`; } else acts.push(nuevaAct('ENTREGA_VEHICULO', lugar, lugar, 'SOLO_VIAJE', 0, `Entregar el vehículo en ${nom(lugar)}`, finActual(), 10)); }
         close(); recalcular(); draw({ ok: 'Parada agregada.' });
       };
@@ -742,7 +757,7 @@ function itinEditor(box, it, ubs, pend, edit, ej) {
   }
 
   // ----- dibujo -----
-  const ICONO ={ VIAJE: '🚚', CARGA: '⬆️', DESCARGA: '⬇️', RECOJO: '⬆️', ENTREGA: '⬇️', ENTREGA_VEHICULO: '🏁', ESPERA: '🍽️', OTRO: '📌' };
+  const ICONO ={ VIAJE: '🚚', CARGA: '⬆️', DESCARGA: '⬇️', RECOJO: '⬆️', ENTREGA: '⬇️', ENTREGA_VEHICULO: '🏁', ESPERA: '⏳', ALMUERZO: '🍽️', DESCANSO: '☕', COMBUSTIBLE: '⛽', MANTENIMIENTO: '🔧', TRAMITE: '📄', OTRO: '📌' };
   const lineaTitulo = (a) => { const ct = tipoCarga(a); if (esViaje(a)) return `${a.tipo === 'ENTREGA_VEHICULO' ? '🏁 Entregar el vehículo' : '🚚 Viaje'}: <b>${esc(nom(a.origen_ubicacion_id))}</b> → <b>${esc(nom(a.destino_ubicacion_id))}</b>`; if (a.tipo === 'ESPERA') return '🍽️ Almuerzo / pausa'; return `${ct === 'CARGA' ? '⬆️ Cargar' : ct === 'SOLO_VIAJE' ? '📌 Tarea' : '⬇️ Descargar'}${ct === 'CARGA' || ct === 'DESCARGA' ? ' ' + kg(a.mag) : ct === 'DESCARGA_TOTAL' ? ` todo (${kg(a.mag)})` : ''} en <b>${esc(nom(a.destino_ubicacion_id))}</b>`; };
   const resumenHoras = () => { const por = (f) => acts.filter(f).reduce((t, a) => t + minutos(a), 0), ini = hm(acts[0]?.hora_inicio_plan), fin = hm(acts[acts.length - 1]?.hora_fin_plan); return acts.length && ini != null && fin != null ? `Jornada ${acts[0].hora_inicio_plan}–${acts[acts.length - 1].hora_fin_plan} (${durTxt(fin - ini)} h) · manejo ${durTxt(por(esViaje))} · carga/descarga ${durTxt(por((a) => !esViaje(a) && a.tipo !== 'ESPERA' && a.tipo !== 'OTRO'))} · pausas ${durTxt(por((a) => a.tipo === 'ESPERA'))}` : ''; };
   const SEM_E = { VERDE: '🟢', AMARILLO: '🟡', ROJO: '🔴' };
@@ -790,7 +805,7 @@ function itinEditor(box, it, ubs, pend, edit, ej) {
       if (f === 'hora_inicio_plan') { const d = minutos(a); a.hora_inicio_plan = v; a.hora_fin_plan = fmt(Math.min((hm(v) ?? 0) + d, 1439)); if (i === 0) horaSalida = v; encadenar(i + 1); }
       else if (f === 'hora_fin_plan') { if ((hm(v) ?? 0) < (hm(a.hora_inicio_plan) ?? 0)) { toast('La hora de fin no puede ser antes del inicio.'); return draw(); } a.hora_fin_plan = v; encadenar(i + 1); }
       else if (f === 'dur') { const d = parseDur(v); if (d == null) { toast('Escriba la duración como 00:40 (horas:minutos) o en minutos.'); return draw(); } a.hora_fin_plan = fmt(Math.min((hm(a.hora_inicio_plan) ?? 0) + d, 1439)); encadenar(i + 1); }
-      else if (f === 'rt') { const era = rtDe(a); aplicarRt(a, v); if (a.tipo === 'ESPERA' && !a.actividad) a.actividad = 'Almuerzo / pausa'; if (!esViaje(a) && esViaje({ tipo: ['VIAJE', 'ENTREGA_VEHICULO'].includes(era) ? era : '' })) a.destino_ubicacion_id = a.destino_ubicacion_id || a.origen_ubicacion_id; }
+      else if (f === 'rt') { const era = rtDe(a); aplicarRt(a, v); if (PAUSA_TIPOS.includes(a.tipo) && (!a.actividad || /^(Almuerzo( \/ pausa)?|Espera|Descanso|Cargar combustible|Lavado \/ revisión|Trámite \/ documentos|Otra tarea)$/.test(a.actividad.trim()))) a.actividad = nombreRT(a.tipo); if (!esViaje(a) && esViaje({ tipo: ['VIAJE', 'ENTREGA_VEHICULO'].includes(era) ? era : '' })) a.destino_ubicacion_id = a.destino_ubicacion_id || a.origen_ubicacion_id; }
       else if (f === 'mag') { a.mag = +v || 0; if (rtDe(a) === 'OTRO' && a.mag > 0) aplicarRt(a, 'CARGA'); if (a.mag > 0 && /^Otra tarea|^Tarea/.test(a.actividad || '')) a.actividad = ''; }
       else if (['destino_ubicacion_id', 'origen_ubicacion_id'].includes(f)) {
         if (v === '__nuevo__') return formLugar(null, async (id) => { await recargarLugares(); a[f] = id; draw(); }, { exigirMapa: true, onCancel: () => draw() });
@@ -807,7 +822,7 @@ function itinEditor(box, it, ubs, pend, edit, ej) {
     $('#img', box).onclick = imagenPlan;
     const guardar = async () => {
       recalcular(); const f = acts.findIndex((a) => !a.actividad?.trim());
-      acts.forEach((a) => { if (!a.actividad?.trim()) a.actividad = esViaje(a) ? `Viaje a ${nom(a.destino_ubicacion_id)}` : a.tipo === 'ESPERA' ? 'Almuerzo / pausa' : `${(RT.find((x) => x[0] === rtDe(a)) || [0, 'Tarea'])[1].replace(/^\S+\s/, '')} en ${nom(a.destino_ubicacion_id)}`; }); void f;
+      acts.forEach((a) => { if (!a.actividad?.trim()) a.actividad = esViaje(a) ? `Viaje a ${nom(a.destino_ubicacion_id)}` : PAUSA_TIPOS.includes(a.tipo) ? nombreRT(a.tipo) : `${(RT.find((x) => x[0] === rtDe(a)) || [0, 'Tarea'])[1].replace(/^\S+\s/, '')} en ${nom(a.destino_ubicacion_id)}`; }); void f;
       return api('PUT', `/itinerarios/${it.id}/actividades`, { actividades: acts.map(({ mag, _abordo, origen_nombre, destino_nombre, ...a }) => a) });
     };
     if ($('#save', box)) $('#save', box).onclick = async () => { try { const r = await guardar(); draw({ ok: '✅ Borrador guardado.', advertencias: r.advertencias }); } catch (e) { draw({ errores: e.detail?.errores || [e.message], advertencias: e.detail?.advertencias }); } };
@@ -1226,7 +1241,7 @@ function verImagen(titulo, cv, base) {
   });
 }
 
-const TIPO_TXT = { VIAJE: 'Viaje', CARGA: 'Carga', DESCARGA: 'Descarga', RECOJO: 'Recojo', ENTREGA: 'Entrega', ENTREGA_VEHICULO: 'Entrega del vehículo', ESPERA: 'Pausa / almuerzo', OTRO: 'Otra tarea' };
+const TIPO_TXT = { VIAJE: 'Viaje', CARGA: 'Carga', DESCARGA: 'Descarga', RECOJO: 'Recojo', ENTREGA: 'Entrega', ENTREGA_VEHICULO: 'Entrega del vehículo', ESPERA: 'Espera', ALMUERZO: 'Almuerzo', DESCANSO: 'Descanso', COMBUSTIBLE: 'Cargar combustible', MANTENIMIENTO: 'Lavado / revisión', TRAMITE: 'Trámite / documentos', OTRO: 'Otra tarea' };
 const colDesv = (d) => (d == null ? '#64748b' : d > 30 ? '#dc2626' : d > 10 ? '#d97706' : '#16a34a');
 
 // Reporte diario: lo planificado contra lo ejecutado
