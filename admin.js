@@ -48,7 +48,7 @@ const TODOS = NAV.flatMap(([, v]) => v);
 const PERM = {
   ADMIN: TODOS, PLANIFICADOR: TODOS.filter((x) => !['usuarios', 'sync', 'auditoria'].includes(x)),
   CONSULTA: ['inicio', 'solicitudes', 'planificacion', 'seguimiento', 'reportes', 'ejecucion', 'combustible', 'vehiculos', 'mantenimiento'],
-  CHOFER: ['mijornada'], SOLICITANTE: ['solicitudes'],
+  CHOFER: ['mijornada'], SOLICITANTE: ['solicitudes'], SEGUIMIENTO: ['seguimiento'],
 };
 const puedeEditarPlan = () => ['ADMIN', 'PLANIFICADOR'].includes(state.user?.rol);
 const vistasPermitidas = () => (PERM[state.user.rol] || []).filter((x) => window.LC_STANDALONE || x !== 'sync');
@@ -99,7 +99,7 @@ async function render() {
   const v = { inicio: inicioView, solicitudes: solicitudesView, mantenimiento: mantenimientoView, sync: syncView, planificacion: planView, seguimiento: seguimientoView, reportes: reportesView, ejecucion: ejecucionView, combustible: combustibleView, vehiculos: vehiculosView, ubicaciones: ubicacionesView, usuarios: usuariosView, auditoria: auditoriaView, mijornada: jornadaView, notif: notifView }[state.view];
   try { await v($('#main')); } catch (e) { $('#main').innerHTML = `<div class="card err">${esc(e.message)}</div>`; }
 }
-const ROL_TXT = { ADMIN: 'Administrador', PLANIFICADOR: 'Logística', CHOFER: 'Chofer', SOLICITANTE: 'Solicitante', CONSULTA: 'Consulta' };
+const ROL_TXT = { ADMIN: 'Administrador', PLANIFICADOR: 'Logística', CHOFER: 'Chofer', SOLICITANTE: 'Solicitante', CONSULTA: 'Consulta', SEGUIMIENTO: 'Seguimiento' };
 function abrirMas(vis) {
   ventana('Menú', `${NAV.map(([g, items]) => { const v = items.filter((x) => vis.includes(x)); return v.length ? `<h3>${g}</h3><div class="bigmenu">${v.map((id) => `<button data-go="${id}" class="${id === state.view ? 'on' : ''}"><span class="i">${ICON[id]}</span>${TITULOS[id]}</button>`).join('')}</div>` : ''; }).join('')}
     <h3>Mi cuenta</h3><div class="bigmenu"><button data-go="notif"><span class="i">🔔</span>Avisos</button><button id="salir"><span class="i">🚪</span>Cerrar sesión</button></div>`, (m, close) => {
@@ -386,7 +386,7 @@ function formLugar(l, cb, opts = {}) {
 }
 
 // ---------- Usuarios ----------
-const ROLES = [['ADMIN', 'Administrador', 'Acceso completo, configura todo.'], ['PLANIFICADOR', 'Logística / planificador', 'Recibe solicitudes, planifica y hace seguimiento.'], ['CHOFER', 'Chofer', 'Ve su ruta y registra llegadas, fotos y combustible desde el teléfono.'], ['SOLICITANTE', 'Solicitante', 'Pide transportes y ve su estado.'], ['CONSULTA', 'Solo consulta', 'Ve información y reportes, sin modificar nada.']];
+const ROLES = [['ADMIN', 'Administrador', 'Acceso completo, configura todo.'], ['PLANIFICADOR', 'Logística / planificador', 'Recibe solicitudes, planifica y hace seguimiento.'], ['CHOFER', 'Chofer', 'Ve su ruta y registra llegadas, fotos y combustible desde el teléfono.'], ['SOLICITANTE', 'Solicitante', 'Pide transportes y ve su estado.'], ['SEGUIMIENTO', 'Solo seguimiento en vivo', 'Solo ve el seguimiento en vivo (mapa, proceso y lo que falta del plan). No registra ni modifica nada.'], ['CONSULTA', 'Solo consulta', 'Ve información y reportes, sin modificar nada.']];
 async function usuariosView(m) {
   const u = await api('GET', '/usuarios');
   m.innerHTML = pageHead('usuarios', '<button class="btn pri lg" id="nuevo">＋ Agregar usuario</button>')
@@ -854,19 +854,28 @@ async function seguimientoView(m) {
     const acts = d.actividades, ok = acts.filter((a) => a.ej_estado === 'FINALIZADA').length, cerr = acts.filter((a) => ['FINALIZADA', 'OMITIDA'].includes(a.ej_estado)).length;
     hechas += ok; total += acts.length; incid += d.incidencias.length;
     const sem = (c) => acts.filter((a) => a.semaforo === c).length; rojos += sem('ROJO');
-    const actual = acts.find((a) => !['FINALIZADA', 'OMITIDA'].includes(a.ej_estado || 'PENDIENTE'));
+    const actual = acts.find((a) => !['FINALIZADA', 'OMITIDA'].includes(a.ej_estado || 'PENDIENTE')), actual_ = actual;
     const p = pos.find((x) => x.jornada_id === d.jornada?.id), ult = p?.capturado_en || d.track[d.track.length - 1]?.t;
     const pct = acts.length ? Math.round((100 * cerr) / acts.length) : 0;
     const estadoTxt = !d.jornada ? '⏳ El chofer aún no inicia la jornada' : d.jornada.fin_en ? '🏁 Jornada terminada' : actual ? `Ahora: <b>${actual.numero}. ${esc(actual.actividad)}</b> (${esc(({ PENDIENTE: 'por iniciar', EN_VIAJE: 'en camino', LLEGO: 'llegó', EN_OPERACION: 'operando' })[actual.ej_estado || 'PENDIENTE'])})` : 'Sin actividades pendientes';
+    const EST = { FINALIZADA: ['✅', 'hecha'], OMITIDA: ['⏭️', 'omitida'], EN_OPERACION: ['🔧', 'operando ahora'], LLEGO: ['📍', 'llegó, por operar'], EN_VIAJE: ['🚚', 'en camino ahora'] };
+    const lista = acts.map((a) => {
+      const e = a.ej_estado || 'PENDIENTE', actual = actual_ === a, [ic, tx] = EST[e] || ['⏳', 'pendiente'];
+      const lug = a.destino_nombre && a.destino_nombre !== a.origen_nombre ? ` → ${esc(a.destino_nombre)}` : a.destino_nombre ? ` · ${esc(a.destino_nombre)}` : '';
+      const hora = ['FINALIZADA', 'OMITIDA'].includes(e) ? (a.fin_real ? 'terminó ' + esc(new Date(a.fin_real).toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit', hour12: false })) : '') : `plan ${esc(a.hora_inicio_plan || '')}–${esc(a.hora_fin_plan || '')}`;
+      return `<div class="row" style="gap:8px;padding:4px 6px;border-radius:8px;${actual ? 'background:#e0f2fe;font-weight:700' : ''}${['FINALIZADA', 'OMITIDA'].includes(e) ? ';opacity:.65' : ''}"><span>${ic}</span><span style="flex:1">${a.numero}. ${esc(a.actividad)}${lug}</span><span class="mut sm">${tx}${hora ? ' · ' + hora : ''}</span></div>`;
+    }).join('');
+    const faltan = acts.length - cerr;
+    const proceso = `<div style="margin-top:8px"><div class="m"><b>Falta por hacer según el plan: ${faltan}</b> actividad${faltan === 1 ? '' : 'es'}</div>${lista}</div>`;
     return `<div class="item nohover ${d.jornada && !d.jornada.fin_en ? 'teal' : d.jornada ? 'ok' : 'gray'}"><div class="h"><span style="font-size:24px">🚚</span><b>${esc(i.vehiculo_codigo)}</b><span class="mut">${esc(i.chofer_nombre)}</span><span class="sp"></span>${tag(d.jornada ? (d.jornada.fin_en ? 'CERRADO' : 'EN_RUTA') : i.estado)}</div>
       <div class="m">${estadoTxt}</div><div class="prog" style="margin:8px 0 4px"><i style="width:${pct}%"></i></div><div class="m"><b>${ok}</b> de <b>${acts.length}</b> actividades hechas (${pct}%) · ${ult ? `📡 señal GPS ${esc(hace(ult))}` : 'sin señal GPS todavía'}</div>
-      <div class="row" style="margin-top:8px"><span class="sem VERDE">🟢 ${sem('VERDE')} a tiempo</span><span class="sem AMARILLO">🟡 ${sem('AMARILLO')} retraso leve</span><span class="sem ROJO">🔴 ${sem('ROJO')} crítico</span>${d.incidencias.length ? `<span class="tag warn">⚠ ${d.incidencias.length} incidencia${d.incidencias.length > 1 ? 's' : ''}</span>` : ''}<span class="sp"></span><button class="btn sm pri" data-ver="${i.id}">Ver detalle: plan vs real →</button></div></div>`;
+      <div class="row" style="margin-top:8px"><span class="sem VERDE">🟢 ${sem('VERDE')} a tiempo</span><span class="sem AMARILLO">🟡 ${sem('AMARILLO')} retraso leve</span><span class="sem ROJO">🔴 ${sem('ROJO')} crítico</span>${d.incidencias.length ? `<span class="tag warn">⚠ ${d.incidencias.length} incidencia${d.incidencias.length > 1 ? 's' : ''}</span>` : ''}<span class="sp"></span>${puedeEditarPlan() || state.user.rol === 'CONSULTA' ? `<button class="btn sm pri" data-ver="${i.id}">Ver detalle: plan vs real →</button>` : ''}</div>${proceso}</div>`;
   }).join('');
   m.innerHTML = pageHead('seguimiento', `<input type="date" id="fd" value="${fecha}" style="width:auto"><button class="btn ${fecha === today() ? 'pri' : ''}" id="hoy">Hoy</button>`, `${esc(fechaLarga(fecha))} · se actualiza solo cuando los choferes registran avances.`)
     + (aprob.length ? `<div class="grid2" style="margin-bottom:14px"><div class="stat teal"><div class="n">${pos.length}</div><div class="l">Vehículos en ruta ahora</div></div><div class="stat"><div class="n">${hechas}<small style="font-size:15px;font-weight:600"> / ${total}</small></div><div class="l">Actividades hechas</div></div>
       <div class="stat ${rojos ? 'bad' : 'ok'}"><div class="n">${rojos}</div><div class="l">Retrasos críticos (+30 min)</div></div><div class="stat ${incid ? 'warn' : 'ok'}"><div class="n">${incid}</div><div class="l">Incidencias</div></div></div>
       <div class="card"><h3 style="margin-top:0">🗺️ Mapa en vivo</h3><div id="segmap" class="map" style="height:300px"></div><div class="hint">🚚 posición actual · 📍 destino de la actividad en curso</div></div>${tarjetas}`
-      : vacio('📍', 'No hay itinerarios aprobados para este día', its.length ? 'Hay itinerarios en borrador: apruébelos en “Planificar el día”.' : 'Planifique el día y apruebe el itinerario para poder seguirlo aquí.', '<button class="btn pri" data-go="planificacion">Ir a planificar</button>'));
+      : vacio('📍', 'No hay itinerarios aprobados para este día', state.user.rol === 'SEGUIMIENTO' ? 'Cuando logística apruebe el plan del día, aparecerá aquí.' : its.length ? 'Hay itinerarios en borrador: apruébelos en “Planificar el día”.' : 'Planifique el día y apruebe el itinerario para poder seguirlo aquí.', state.user.rol === 'SEGUIMIENTO' ? '' : '<button class="btn pri" data-go="planificacion">Ir a planificar</button>'));
   $('#fd').onchange = (e) => { state.segFecha = e.target.value; render(); }; $('#hoy').onclick = () => { state.segFecha = today(); render(); };
   m.querySelectorAll('[data-ver]').forEach((b) => (b.onclick = () => { state.ejItin = b.dataset.ver; state.planFecha = fecha; state.view = 'ejecucion'; window.scrollTo(0, 0); render(); }));
   m.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => { state.view = b.dataset.go; render(); }));
